@@ -19,3 +19,4 @@ export function SocialButton({ icon, label, onClick }: SocialButtonProps) {
     </button>
   );
 }
+ 

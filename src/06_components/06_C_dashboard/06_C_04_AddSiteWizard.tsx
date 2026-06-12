@@ -4,11 +4,14 @@ import {
   Plus, Minus, Upload, Globe, FileText, CheckCircle2,
   ChevronRight, LayoutGrid, Check, Pencil, MapPin,
   Building2, Info, Flame, Thermometer, Droplets, Trash2,
-  Sparkles, Lock, Navigation, FileText as FormIcon
+  Sparkles, Lock, Navigation, FileText as FormIcon,
+  Users, Monitor, Database, Zap, Undo2, Redo2, RotateCcw, Maximize2,
+  DoorOpen, AlertTriangle
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import DxfParser from 'dxf-parser';
 import { Button } from '../06_B_common';
 
 // Fix leaflet default icon issue with bundlers
@@ -55,49 +58,40 @@ function MapFlyTo({ lat, lng }: MapFlyToProps) {
   return null;
 }
 
+import { SensorInfo, WallInfo, RoomSpace, FloorPlan, BuildingInfo } from '../../types/floor';
+
 interface AddSiteWizardProps {
   onCancel: () => void;
-  onComplete: (siteData: { name: string, lat: string, lng: string, category: string }) => void;
+  onComplete: (siteData: { name: string, lat: string, lng: string, category: string, buildingData: BuildingInfo[] }) => void;
 }
 
 type Section = 'info' | 'location' | 'building';
 
-interface SensorInfo {
-  id: number;
-  type: 'temp' | 'humidity' | 'fire';
-  x: number;
-  y: number;
-}
-
-interface WallInfo {
-  id: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-interface FloorPlan {
-  completed: boolean;
-  sensors: SensorInfo[];
-  walls: WallInfo[];
-}
-
-interface BuildingInfo {
-  name: string;
-  floors: number;
-  file: string | null;
-  showFloorList?: boolean;
-  floorPlans?: { [floorName: string]: FloorPlan };
-}
+const getSpaceColors = (type: string) => {
+  switch (type) {
+    case 'Electrical Room':
+      return { fillColor: '#FEF3C7', strokeColor: '#F59E0B' };
+    case 'Meeting Room':
+      return { fillColor: '#E0F2FE', strokeColor: '#0EA5E9' };
+    case 'Workstation':
+      return { fillColor: '#D1FAE5', strokeColor: '#10B981' };
+    case 'Server Room':
+      return { fillColor: '#FFE4E6', strokeColor: '#F43F5E' };
+    case 'Corridor':
+      return { fillColor: '#F8FAFC', strokeColor: '#CBD5E1' };
+    default:
+      return { fillColor: '#E0E7FF', strokeColor: '#6366F1' };
+  }
+};
 
 const getFloorNames = (count: number) => {
   const list = ['Basement 1'];
-  if (count >= 1) list.push('1st Floor');
-  if (count >= 2) list.push('Second Floor');
-  if (count >= 3) list.push('Third Floor');
-  for (let i = 4; i <= count; i++) {
-    list.push(`${i}th Floor`);
+  if (count >= 1) list.push('Ground Floor');
+  if (count >= 2) list.push('First Floor');
+  if (count >= 3) list.push('Second Floor');
+  if (count >= 4) list.push('Third Floor');
+  for (let i = 5; i <= count; i++) {
+    list.push(`${i - 1}th Floor`);
   }
   return list;
 };
@@ -125,6 +119,70 @@ const initFloorPlans = (count: number): { [floorName: string]: FloorPlan } => {
     }
   });
   return plans;
+};
+
+const generateRoomsForSpaces = (count: number): RoomSpace[] => {
+  const rooms: RoomSpace[] = [];
+  
+  // Pre-defined positions and sizes for up to 6 standard rooms + 1 corridor room
+  const layout = [
+    { id: 'space_1', x: 155, y: 220, w: 250, h: 130 },
+    { id: 'space_2', x: 50, y: 50, w: 140, h: 120 },
+    { id: 'space_3', x: 200, y: 50, w: 160, h: 120 },
+    { id: 'space_4', x: 465, y: 220, w: 100, h: 130 },
+    { id: 'space_5', x: 50, y: 220, w: 95, h: 130 },
+    { id: 'space_6', x: 370, y: 50, w: 195, h: 120 }
+  ];
+
+  for (let i = 0; i < count; i++) {
+    if (i < layout.length) {
+      rooms.push({
+        id: layout[i].id,
+        name: '',
+        type: '',
+        subclass: '',
+        x: layout[i].x,
+        y: layout[i].y,
+        w: layout[i].w,
+        h: layout[i].h,
+        fillColor: '#F1F5F9', // Neutral gray
+        strokeColor: '#94A3B8', // Neutral outline
+        area: 0,
+        capacity: 0,
+        height: 0,
+        department: '',
+        energyCategory: '' as any,
+        criticalZone: false,
+        doorPosition: 'bottom' as const
+      });
+    }
+  }
+
+  // If selection count is 6, add the horizontal corridor space as an unconfigured space
+  if (count >= 6) {
+    rooms.push({
+      id: 'space_corridor',
+      name: '',
+      type: '',
+      subclass: '',
+      x: 50,
+      y: 180,
+      w: 515,
+      h: 30,
+      fillColor: '#F1F5F9',
+      strokeColor: '#94A3B8',
+      area: 0,
+      capacity: 0,
+      height: 0,
+      department: '',
+      energyCategory: '' as any,
+      criticalZone: false,
+      doorPosition: 'left' as const,
+      isCorridor: true
+    });
+  }
+
+  return rooms;
 };
 
 export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
@@ -407,6 +465,89 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
   const [canvasWalls, setCanvasWalls] = useState<WallInfo[]>([]);
   const [activePlacementTool, setActivePlacementTool] = useState<'temp' | 'humidity' | 'fire' | 'wall' | null>(null);
   const [wallStart, setWallStart] = useState<{ x: number; y: number } | null>(null);
+  
+  // Custom Space Designer Grid and Room state variables
+  const [gridRows, setGridRows] = useState(5);
+  const [gridCols, setGridCols] = useState(10);
+  const [selectedBoxes, setSelectedBoxes] = useState<Set<number>>(new Set());
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [designerScale, setDesignerScale] = useState(1);
+  const [canvasRooms, setCanvasRooms] = useState<RoomSpace[]>([]);
+  const [isFloorPlanStarted, setIsFloorPlanStarted] = useState(false);
+  const [activeToolbarTool, setActiveToolbarTool] = useState<string>('select');
+  const [draggingRoomId, setDraggingRoomId] = useState<string | null>(null);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+  const [spaceTypes, setSpaceTypes] = useState<string[]>([
+    'Electrical Room',
+    'Meeting Room',
+    'Workstation',
+    'Server Room',
+    'Corridor',
+    'Office'
+  ]);
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (activeToolbarTool === 'draw_room') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const clickX = (e.clientX - rect.left) / designerScale;
+      const clickY = (e.clientY - rect.top) / designerScale;
+      
+      const canvasW = rect.width / designerScale;
+      const canvasH = rect.height / designerScale;
+      const w = 125;
+      const h = 100;
+      const x = Math.min(Math.max(0, clickX - w / 2), canvasW - w);
+      const y = Math.min(Math.max(0, clickY - h / 2), canvasH - h);
+      
+      const newRoomId = `space_${Date.now()}`;
+      const newRoom: RoomSpace = {
+        id: newRoomId,
+        name: '',
+        type: '',
+        subclass: '',
+        x,
+        y,
+        w,
+        h,
+        fillColor: '#F1F5F9',
+        strokeColor: '#94A3B8',
+        area: 0,
+        capacity: 0,
+        height: 0,
+        department: '',
+        energyCategory: '' as any,
+        criticalZone: false,
+        doorPosition: 'bottom'
+      };
+      
+      setCanvasRooms(prev => [...prev, newRoom]);
+      setSelectedRoomId(newRoomId);
+      setActiveToolbarTool('select');
+    }
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (draggingRoomId) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const rawX = (e.clientX - rect.left - dragOffsetRef.current.x) / designerScale;
+      const rawY = (e.clientY - rect.top - dragOffsetRef.current.y) / designerScale;
+      
+      const targetRoom = canvasRooms.find(r => r.id === draggingRoomId);
+      if (targetRoom) {
+        const x = Math.min(Math.max(0, rawX), 620 - targetRoom.w);
+        const y = Math.min(Math.max(0, rawY), 400 - targetRoom.h);
+        setCanvasRooms(prev => prev.map(r => r.id === draggingRoomId ? { ...r, x, y } : r));
+      }
+    }
+  };
+
+  const handleCanvasMouseUp = () => {
+    setDraggingRoomId(null);
+  };
+
+  const handleCanvasMouseLeave = () => {
+    setDraggingRoomId(null);
+  };
 
   const handleIncrementBuildings = () => {
     setBuildingCount((prev) => {
@@ -436,15 +577,104 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
   const handleUploadFile = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setBuildingData((prev) => {
-      const updated = [...prev];
-      updated[index] = {
-        ...updated[index],
-        file: file.name,
-        showFloorList: true
-      };
-      return updated;
-    });
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const result = evt.target?.result as string;
+      if (!result) return;
+      try {
+        const parser = new DxfParser();
+        const dxf = parser.parseSync(result);
+
+        const newWalls: WallInfo[] = [];
+        let idCounter = Date.now();
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+        const addWall = (x1: number, y1: number, x2: number, y2: number) => {
+          minX = Math.min(minX, x1, x2);
+          minY = Math.min(minY, y1, y2);
+          maxX = Math.max(maxX, x1, x2);
+          maxY = Math.max(maxY, y1, y2);
+          newWalls.push({ id: idCounter++, x1, y1, x2, y2 });
+        };
+
+        if (dxf && dxf.entities) {
+          dxf.entities.forEach((ent: any) => {
+            if (ent.type === 'LINE') {
+              addWall(ent.vertices[0].x, ent.vertices[0].y, ent.vertices[1].x, ent.vertices[1].y);
+            } else if (ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') {
+              const verts = ent.vertices;
+              for (let i = 0; i < verts.length - 1; i++) {
+                addWall(verts[i].x, verts[i].y, verts[i+1].x, verts[i+1].y);
+              }
+              if (ent.shape === true || ent.closed === true) {
+                addWall(verts[verts.length - 1].x, verts[verts.length - 1].y, verts[0].x, verts[0].y);
+              }
+            }
+          });
+        }
+
+        let normalizedWalls: WallInfo[] = [];
+        if (newWalls.length > 0) {
+          // Assuming the canvas coordinate space roughly maxes around 380x160 for drawing area
+          const canvasWidth = 360;
+          const canvasHeight = 140;
+          const padding = 20;
+
+          const width = (maxX - minX) || 1;
+          const height = (maxY - minY) || 1;
+          const scaleX = (canvasWidth - padding * 2) / width;
+          const scaleY = (canvasHeight - padding * 2) / height;
+          const scale = Math.min(scaleX, scaleY);
+
+          const offsetX = (canvasWidth - (width * scale)) / 2 + padding;
+          const offsetY = (canvasHeight - (height * scale)) / 2 + padding;
+
+          normalizedWalls = newWalls.map((w) => ({
+            id: w.id,
+            x1: (w.x1 - minX) * scale + offsetX,
+            // DXF uses Y-up, SVG uses Y-down, so invert Y
+            y1: canvasHeight - ((w.y1 - minY) * scale) + offsetY - padding,
+            x2: (w.x2 - minX) * scale + offsetX,
+            y2: canvasHeight - ((w.y2 - minY) * scale) + offsetY - padding,
+          }));
+        }
+
+        setBuildingData((prev) => {
+          const updated = [...prev];
+          const building = updated[index];
+          const newPlans = { ...building.floorPlans };
+
+          // Apply parsed walls to all floors of the building
+          Object.keys(newPlans).forEach((floorName) => {
+            newPlans[floorName] = {
+              ...newPlans[floorName],
+              walls: normalizedWalls.length > 0 ? normalizedWalls : newPlans[floorName].walls,
+            };
+          });
+
+          updated[index] = {
+            ...building,
+            file: file.name,
+            showFloorList: false,
+            floorPlans: newPlans,
+          };
+          return updated;
+        });
+      } catch (err) {
+        console.error("DXF Parse Error:", err);
+        setBuildingData((prev) => {
+          const updated = [...prev];
+          updated[index] = {
+            ...updated[index],
+            file: file.name,
+            showFloorList: false,
+          };
+          return updated;
+        });
+      }
+    };
+    reader.readAsText(file);
   };
 
   const handleEditFloor = (buildingIdx: number, name: string) => {
@@ -452,8 +682,13 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
     const plan = plans[name] || { completed: false, sensors: [], walls: [] };
     setCanvasSensors(plan.sensors || []);
     setCanvasWalls(plan.walls || []);
+    setCanvasRooms(plan.rooms || []);
+    setSelectedRoomId(null);
+    setDesignerScale(1);
     setActivePlacementTool(null);
     setWallStart(null);
+    setSelectedBoxes(new Set());
+    setIsFloorPlanStarted(plan.rooms && plan.rooms.length > 0 || plan.completed);
     setActiveDesignerFloor({ buildingIdx, floorName: name });
   };
 
@@ -483,7 +718,7 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
     setWallStart(null);
   };
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleSensorCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!activePlacementTool) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.round(e.clientX - rect.left);
@@ -514,7 +749,7 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
     }
   };
 
-  const handleSaveFloorPlan = () => {
+  const handleSaveFloorPlan = (publish: boolean = true) => {
     if (!activeDesignerFloor) return;
     const { buildingIdx, floorName } = activeDesignerFloor;
 
@@ -522,9 +757,10 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
       const u = [...prev];
       const plans = { ...(u[buildingIdx].floorPlans || {}) };
       plans[floorName] = {
-        completed: true,
+        completed: publish,
         sensors: canvasSensors,
-        walls: canvasWalls
+        walls: canvasWalls,
+        rooms: canvasRooms,
       };
       u[buildingIdx] = {
         ...u[buildingIdx],
@@ -533,7 +769,166 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
       return u;
     });
 
+    // Reset canvas state for next floor
+    setCanvasRooms([]);
+    setCanvasSensors([]);
+    setCanvasWalls([]);
+    setSelectedRoomId(null);
+    setSelectedBoxes(new Set());
+    setIsFloorPlanStarted(false);
     setActiveDesignerFloor(null);
+  };
+
+  // Canvas reference for dynamic sizing
+  const canvasRef = useRef<HTMLDivElement>(null);
+
+  const computeRoomLayoutWithCorridor = (count: number, canvasW: number, canvasH: number) => {
+    // Dynamically compute columns and room sizes to fill full canvas
+    // Insert a corridor row between EVERY row of spaces
+    const gap = 6;
+    let cols: number;
+    if (count <= 1) cols = 1;
+    else if (count <= 4) cols = 2;
+    else if (count <= 9) cols = 3;
+    else cols = Math.min(Math.ceil(Math.sqrt(count)), 5);
+    const rows = Math.ceil(count / cols);
+    const needsCorridor = rows > 1;
+    const corridorH = needsCorridor ? 40 : 0;
+    const numCorridors = needsCorridor ? rows - 1 : 0;
+    const totalGaps = rows + 1 + numCorridors;
+    const roomW = Math.floor((canvasW - gap * (cols + 1)) / cols);
+    const roomH = Math.floor((canvasH - gap * totalGaps - numCorridors * corridorH) / rows);
+    return { cols, rows, roomW, roomH, gap, needsCorridor, corridorH };
+  };
+
+  const handleCreateRoomsLayout = () => {
+    const count = selectedBoxes.size;
+    if (count === 0) return;
+
+    // Get actual canvas dimensions or use defaults
+    const canvasW = canvasRef.current?.clientWidth || 800;
+    const canvasH = canvasRef.current?.clientHeight || 500;
+    const { cols, rows, roomW, roomH, gap, needsCorridor, corridorH } = computeRoomLayoutWithCorridor(count, canvasW, canvasH);
+
+    const newRooms: RoomSpace[] = [];
+
+    // Place rooms row by row, with corridor between every row
+    for (let i = 0; i < count; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      
+      const corridorOffset = needsCorridor ? row * (corridorH + gap) : 0;
+      const doorPos: RoomSpace['doorPosition'] = needsCorridor
+        ? (row === 0 ? 'bottom' : 'top')
+        : 'bottom';
+
+      newRooms.push({
+        id: `space_${Date.now()}_${i}`,
+        name: '',
+        type: '',
+        subclass: '',
+        x: gap + col * (roomW + gap),
+        y: gap + row * (roomH + gap) + corridorOffset,
+        w: roomW,
+        h: roomH,
+        fillColor: '#F1F5F9',
+        strokeColor: '#94A3B8',
+        area: 0,
+        capacity: 0,
+        height: 0,
+        department: '',
+        energyCategory: '' as any,
+        criticalZone: false,
+        doorPosition: doorPos
+      });
+    }
+
+    // Insert corridor spaces between rows if needed
+    if (needsCorridor) {
+      for (let r = 0; r < rows - 1; r++) {
+        const corridorY = gap + r * (roomH + gap) + r * (corridorH + gap) + roomH + gap;
+        newRooms.push({
+          id: `corridor_${Date.now()}_${r}`,
+          name: 'Corridor',
+          type: 'Corridor',
+          subclass: '',
+          x: gap,
+          y: corridorY,
+          w: canvasW - gap * 2,
+          h: corridorH,
+          fillColor: '#F8FAFC',
+          strokeColor: '#CBD5E1',
+          area: 0,
+          capacity: 0,
+          height: 0,
+          department: '',
+          energyCategory: '' as any,
+          criticalZone: false,
+          doorPosition: 'left',
+          isCorridor: true
+        });
+      }
+    }
+
+    setCanvasRooms(newRooms);
+    setSelectedRoomId(null);
+    setIsFloorPlanStarted(true);
+  };
+
+  const handleAutoArrangeRooms = () => {
+    // Filter out corridors for re-layout, they will be re-generated
+    const nonCorridorRooms = canvasRooms.filter(r => !r.isCorridor);
+    const count = nonCorridorRooms.length;
+    if (count === 0) return;
+    const canvasW = canvasRef.current?.clientWidth || 800;
+    const canvasH = canvasRef.current?.clientHeight || 500;
+    const { cols, rows, roomW, roomH, gap, needsCorridor, corridorH } = computeRoomLayoutWithCorridor(count, canvasW, canvasH);
+
+    const updated = nonCorridorRooms.map((room, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const corridorOffset = needsCorridor ? row * (corridorH + gap) : 0;
+      const doorPos: RoomSpace['doorPosition'] = needsCorridor
+        ? (row === 0 ? 'bottom' : 'top')
+        : room.doorPosition || 'bottom';
+      return {
+        ...room,
+        x: gap + col * (roomW + gap),
+        y: gap + row * (roomH + gap) + corridorOffset,
+        w: roomW,
+        h: roomH,
+        doorPosition: doorPos
+      };
+    });
+
+    // Re-add corridors
+    if (needsCorridor) {
+      for (let r = 0; r < rows - 1; r++) {
+        const corridorY = gap + r * (roomH + gap) + r * (corridorH + gap) + roomH + gap;
+        updated.push({
+          id: `corridor_${Date.now()}_${r}`,
+          name: 'Corridor',
+          type: 'Corridor',
+          subclass: '',
+          x: gap,
+          y: corridorY,
+          w: canvasW - gap * 2,
+          h: corridorH,
+          fillColor: '#F8FAFC',
+          strokeColor: '#CBD5E1',
+          area: 0,
+          capacity: 0,
+          height: 0,
+          department: '',
+          energyCategory: '' as any,
+          criticalZone: false,
+          doorPosition: 'left' as const,
+          isCorridor: true
+        });
+      }
+    }
+
+    setCanvasRooms(updated);
   };
 
   const markComplete = (section: Section) => {
@@ -826,8 +1221,8 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
                       scrollWheelZoom={true}
                     >
                       <TileLayer
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                        attribution="&copy; Google Maps"
+                        url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
                       />
                       {/* Click-to-pin only active in map mode */}
                       {locationMode === 'map' && (
@@ -1232,227 +1627,773 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
 
                       {/* Floor Config Editor or Main Panel buttons */}
                       {!buildingData[activeBuildingTab].showFloorList ? (
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <div className="relative min-h-[44px] border border-dashed border-blue-300 bg-blue-50/20 hover:bg-blue-50/40 rounded-lg flex items-center justify-center gap-2 text-xs font-bold text-blue-600 transition cursor-pointer overflow-hidden">
-                            <input 
-                              type="file" 
-                              accept=".dxf" 
-                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" 
-                              onChange={(e) => handleUploadFile(activeBuildingTab, e)} 
-                            />
-                            <Upload className="h-4 w-4 text-blue-500" />
-                            Upload DXF File
-                          </div>
-                          <button
-                            onClick={() => {
-                              setBuildingData((prev) => {
-                                const u = [...prev];
-                                u[activeBuildingTab] = {
-                                  ...u[activeBuildingTab],
-                                  showFloorList: true
-                                };
-                                return u;
-                              });
-                            }}
-                            className="min-h-[44px] border border-emerald-300 bg-emerald-50/15 hover:bg-emerald-50/30 rounded-lg flex items-center justify-center gap-2 text-xs font-bold text-emerald-600 transition"
-                          >
-                            <LayoutGrid className="h-4 w-4 text-emerald-500" />
-                            Create Floor Plan
-                          </button>
+                        <div className={`grid ${buildingData[activeBuildingTab].file ? 'grid-cols-1' : 'grid-cols-2'} gap-2 pt-1`}>
+                          
+                          {buildingData[activeBuildingTab].file ? (
+                            <div className="relative min-h-[44px] border border-emerald-300 bg-emerald-50 rounded-lg flex items-center justify-between px-3 text-xs font-bold text-emerald-700">
+                               <div className="flex items-center gap-2">
+                                 <Check className="h-4 w-4 text-emerald-500" />
+                                 {buildingData[activeBuildingTab].file}
+                               </div>
+                               <button 
+                                 onClick={() => {
+                                   setBuildingData(prev => {
+                                     const u = [...prev];
+                                     u[activeBuildingTab] = { ...u[activeBuildingTab], file: null };
+                                     return u;
+                                   })
+                                 }} 
+                                 className="text-emerald-500 hover:text-emerald-700 bg-emerald-100 hover:bg-emerald-200 p-1.5 rounded-md transition"
+                                 title="Remove file"
+                               >
+                                 <Trash2 className="h-3.5 w-3.5" />
+                               </button>
+                            </div>
+                          ) : (
+                            <div className="relative min-h-[44px] border border-dashed border-blue-300 bg-blue-50/20 hover:bg-blue-50/40 rounded-lg flex items-center justify-center gap-2 text-xs font-bold text-blue-600 transition cursor-pointer overflow-hidden">
+                              <input 
+                                type="file" 
+                                accept=".dxf" 
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" 
+                                onChange={(e) => handleUploadFile(activeBuildingTab, e)} 
+                              />
+                              <Upload className="h-4 w-4 text-blue-500" />
+                              Upload DXF File
+                            </div>
+                          )}
+
+                          {!buildingData[activeBuildingTab].file && (
+                            <button
+                              onClick={() => {
+                                setBuildingData((prev) => {
+                                  const u = [...prev];
+                                  u[activeBuildingTab] = {
+                                    ...u[activeBuildingTab],
+                                    showFloorList: true
+                                  };
+                                  return u;
+                                });
+                              }}
+                              className="min-h-[44px] border border-emerald-300 bg-emerald-50/15 hover:bg-emerald-50/30 rounded-lg flex items-center justify-center gap-2 text-xs font-bold text-emerald-600 transition"
+                            >
+                              <LayoutGrid className="h-4 w-4 text-emerald-500" />
+                              Create Floor Plan
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div className="space-y-3">
                           {/* Floor Plan Designer Workspace */}
                           {activeDesignerFloor && activeDesignerFloor.buildingIdx === activeBuildingTab ? (
-                            <div className="border border-slate-200 rounded-xl p-3 bg-white space-y-3 shadow-sm">
-                              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                                <div>
-                                  <h4 className="text-[10px] font-black text-slate-800 uppercase tracking-wider">
-                                    Floor Plan Creator
-                                  </h4>
-                                  <p className="text-[9px] text-slate-400 font-semibold mt-0.5">
-                                    {buildingData[activeDesignerFloor.buildingIdx].name} · {activeDesignerFloor.floorName}
-                                  </p>
+                            <div className="fixed inset-0 z-50 bg-[#EDEEF1] flex flex-col font-sans select-none overflow-hidden">
+                              
+                              {/* ── TOP BREADCRUMBS NAVBAR ── */}
+                              <div className="shrink-0 bg-white border-b border-slate-200 px-5 py-3 flex items-center justify-between shadow-sm">
+                                <div className="flex items-center gap-1.5 text-xs text-slate-500 font-bold">
+                                  <span className="text-slate-400 font-extrabold uppercase tracking-wider text-[10px]">Floor Plan</span>
+                                  <span className="text-slate-300">›</span>
+                                  <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md text-[10px] font-black text-slate-700">
+                                    <MapPin className="w-3 h-3 text-slate-400" />
+                                    <span>SITE: {siteName || 'Chennai Factory'}</span>
+                                  </div>
+                                  <span className="text-slate-300">›</span>
+                                  <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md text-[10px] font-black text-slate-700">
+                                    <Building2 className="w-3 h-3 text-slate-400" />
+                                    <span>BUILDING: {buildingData[activeDesignerFloor.buildingIdx].name}</span>
+                                  </div>
+                                  <span className="text-slate-300">›</span>
+                                  <div className="flex items-center gap-1 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-md text-[10px] font-black text-blue-700">
+                                    <LayoutGrid className="w-3 h-3 text-blue-500" />
+                                    <span>FLOOR: {activeDesignerFloor.floorName}</span>
+                                  </div>
                                 </div>
-                                <button
-                                  onClick={() => setActiveDesignerFloor(null)}
-                                  className="text-[9px] font-bold text-slate-400 hover:text-slate-600 transition"
-                                >
-                                  Back to List
-                                </button>
+
+                                <div className="flex items-center gap-3">
+                                  {/* Undo / Redo / Reset */}
+                                  <div className="flex items-center gap-1 border-r border-slate-200 pr-3 mr-1">
+                                    <button className="p-1 rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition" title="Undo">
+                                      <Undo2 className="w-4 h-4" />
+                                    </button>
+                                    <button className="p-1 rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition" title="Redo">
+                                      <Redo2 className="w-4 h-4" />
+                                    </button>
+                                    <button 
+                                      onClick={() => { setCanvasRooms([]); setSelectedRoomId(null); setIsFloorPlanStarted(false); setActiveToolbarTool('select'); }}
+                                      className="p-1 rounded text-slate-400 hover:bg-red-50 hover:text-red-600 transition" 
+                                      title="Reset Layout"
+                                    >
+                                      <RotateCcw className="w-4 h-4" />
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    onClick={() => handleSaveFloorPlan(false)}
+                                    className="px-3 py-1.5 border border-slate-200 hover:bg-slate-50 rounded-lg text-xs font-bold text-slate-500 transition"
+                                  >
+                                    Save Draft
+                                  </button>
+                                  <button
+                                    onClick={() => handleSaveFloorPlan(true)}
+                                    className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-lg shadow-md shadow-blue-600/15 transition-all"
+                                  >
+                                    Publish Floor
+                                  </button>
+                                </div>
                               </div>
 
-                              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                                {/* Left Side Tools */}
-                                <div className="space-y-2.5">
-                                  <div>
-                                    <label className={labelCls}>Placements</label>
-                                    <div className="grid grid-cols-1 gap-1">
+                              {/* ── MAIN BODY WORKSPACE (DOCK + CANVAS + SIDEBAR) ── */}
+                              <div className="flex-1 flex overflow-hidden">
+                                
+                                {/* 1. Left Dock Toolbar */}
+                                <div className="shrink-0 bg-white border-r border-slate-200 px-2.5 py-4 flex flex-col gap-2.5 items-center z-10 shadow-sm">
+                                  {[
+                                    { id: 'select', icon: Navigation, label: 'Select' },
+                                    { id: 'draw_room', icon: LayoutGrid, label: 'Draw Room' },
+                                    { id: 'draw_wall', icon: Minus, label: 'Draw Wall' },
+                                    { id: 'text', icon: FormIcon, label: 'Insert Text' },
+                                    { id: 'delete', icon: Trash2, label: 'Delete Layout' },
+                                  ].map((tool) => {
+                                    const Icon = tool.icon;
+                                    const isDelete = tool.id === 'delete';
+                                    const isActive = activeToolbarTool === tool.id;
+                                    return (
                                       <button
-                                        onClick={() => { setActivePlacementTool('temp'); setWallStart(null); }}
-                                        className={`h-7 rounded-md flex items-center gap-1.5 px-2 text-[9px] font-black uppercase tracking-wider border transition ${
-                                          activePlacementTool === 'temp'
-                                            ? 'bg-rose-50 border-rose-300 text-rose-700'
-                                            : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                                        key={tool.id}
+                                        onClick={() => {
+                                          if (isDelete) {
+                                            if (confirm('Clear entire floor layout?')) {
+                                              setCanvasRooms([]);
+                                              setSelectedRoomId(null);
+                                              setIsFloorPlanStarted(false);
+                                              setActiveToolbarTool('select');
+                                            }
+                                          } else {
+                                            setActiveToolbarTool(tool.id);
+                                          }
+                                        }}
+                                        className={`h-9 w-9 rounded-xl flex flex-col items-center justify-center border transition relative group ${
+                                          isActive
+                                            ? 'bg-blue-50 border-blue-200 text-blue-600'
+                                            : isDelete
+                                            ? 'bg-red-50 hover:bg-red-100 border-red-100 text-red-500 hover:text-red-700'
+                                            : 'bg-white border-slate-200 text-slate-400 hover:bg-slate-50 hover:text-slate-700'
                                         }`}
+                                        title={tool.label}
                                       >
-                                        <Thermometer className="h-3 w-3 text-rose-500" />
-                                        Temp Sensor
+                                        <Icon className="w-4.5 h-4.5" />
+                                        <span className="absolute left-12 scale-0 group-hover:scale-100 bg-slate-900/90 backdrop-blur-sm text-white text-[9px] px-2 py-0.5 rounded shadow whitespace-nowrap z-55 transition-all origin-left font-bold uppercase tracking-wider">
+                                          {tool.label}
+                                        </span>
                                       </button>
-                                      <button
-                                        onClick={() => { setActivePlacementTool('humidity'); setWallStart(null); }}
-                                        className={`h-7 rounded-md flex items-center gap-1.5 px-2 text-[9px] font-black uppercase tracking-wider border transition ${
-                                          activePlacementTool === 'humidity'
-                                            ? 'bg-sky-50 border-sky-300 text-sky-700'
-                                            : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
-                                        }`}
-                                      >
-                                        <Droplets className="h-3 w-3 text-sky-500" />
-                                        Humidity Sensor
-                                      </button>
-                                      <button
-                                        onClick={() => { setActivePlacementTool('fire'); setWallStart(null); }}
-                                        className={`h-7 rounded-md flex items-center gap-1.5 px-2 text-[9px] font-black uppercase tracking-wider border transition ${
-                                          activePlacementTool === 'fire'
-                                            ? 'bg-amber-50 border-amber-300 text-amber-700'
-                                            : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
-                                        }`}
-                                      >
-                                        <Flame className="h-3 w-3 text-amber-500" />
-                                        Fire Sensor
-                                      </button>
-                                      <button
-                                        onClick={() => { setActivePlacementTool('wall'); setWallStart(null); }}
-                                        className={`h-7 rounded-md flex items-center gap-1.5 px-2 text-[9px] font-black uppercase tracking-wider border transition ${
-                                          activePlacementTool === 'wall'
-                                            ? 'bg-slate-100 border-slate-350 text-slate-700'
-                                            : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
-                                        }`}
-                                      >
-                                        <LayoutGrid className="h-3 w-3 text-slate-500" />
-                                        Draw Wall
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  <div className="pt-2 border-t border-slate-100 space-y-1">
-                                    <button
-                                      onClick={handleAutoGenerateLayout}
-                                      className="w-full h-7 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-md flex items-center justify-center gap-1 text-[9px] font-black uppercase tracking-wider transition"
-                                    >
-                                      <Sparkles className="h-3 w-3" />
-                                      Auto-Generate
-                                    </button>
-                                    <button
-                                      onClick={handleClearCanvas}
-                                      className="w-full h-7 bg-white hover:bg-slate-55 text-slate-400 border border-slate-200 rounded-md flex items-center justify-center gap-1 text-[9px] font-bold transition"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                      Clear Layout
-                                    </button>
-                                  </div>
+                                    );
+                                  })}
                                 </div>
 
-                                {/* Interactive Drawing Screen */}
-                                <div className="md:col-span-3">
-                                  <label className={labelCls}>Interactive Floor Layout</label>
-                                  <div
-                                    onClick={handleCanvasClick}
-                                    className="h-[160px] bg-slate-900 border border-slate-800 rounded-xl relative overflow-hidden cursor-crosshair flex items-center justify-center"
-                                  >
-                                    <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:16px_16px]" />
-                                    
-                                    {canvasSensors.length === 0 && canvasWalls.length === 0 ? (
-                                      <div className="relative z-10 text-center pointer-events-none p-3 max-w-[200px]">
-                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-                                          {activePlacementTool 
-                                            ? `Click grid to place ${activePlacementTool}`
-                                            : 'Select tool or click Auto-Generate'
-                                          }
+                                {/* 2. Center Canvas */}
+                                <div className="flex-1 relative bg-[#EEF1F5] flex flex-col items-center justify-center p-6 overflow-hidden">
+                                  
+                                  {!isFloorPlanStarted ? (
+                                    /* --- Space Selection Grid Mode --- */
+                                    <div className="bg-white border border-slate-200 rounded-3xl p-8 shadow-xl max-w-lg w-full text-center flex flex-col items-center gap-5 relative z-10">
+                                      
+                                      <div className="space-y-1">
+                                        <h3 className="text-sm font-black text-slate-800 tracking-wide">
+                                          Select no of spaces in {activeDesignerFloor.floorName}
+                                        </h3>
+                                        <p className="text-[10px] text-slate-400 font-bold tracking-wider">
+                                          Click boxes to select spaces. Each box = 1 space.
                                         </p>
                                       </div>
-                                    ) : (
-                                      <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                                        {/* Walls */}
-                                        {canvasWalls.map((wall) => (
-                                          <line
-                                            key={wall.id}
-                                            x1={wall.x1}
-                                            y1={wall.y1}
-                                            x2={wall.x2}
-                                            y2={wall.y2}
-                                            stroke="#475569"
-                                            strokeWidth="2.5"
-                                          />
-                                        ))}
 
-                                        {/* Wall start preview */}
-                                        {wallStart && (
-                                          <circle
-                                            cx={wallStart.x}
-                                            cy={wallStart.y}
-                                            r="4"
-                                            fill="#38bdf8"
-                                            className="animate-pulse"
-                                          />
-                                        )}
+                                      {/* Row / Column Controls */}
+                                      <div className="flex items-center gap-4">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Rows</span>
+                                          <button
+                                            onClick={() => setGridRows(prev => Math.max(1, prev - 1))}
+                                            className="h-6 w-6 border border-slate-200 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-50 transition text-xs font-bold"
+                                          >-</button>
+                                          <span className="text-xs font-black text-slate-700 w-5 text-center">{gridRows}</span>
+                                          <button
+                                            onClick={() => setGridRows(prev => Math.min(10, prev + 1))}
+                                            className="h-6 w-6 border border-slate-200 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-50 transition text-xs font-bold"
+                                          >+</button>
+                                        </div>
+                                        <div className="h-4 w-px bg-slate-200" />
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Columns</span>
+                                          <button
+                                            onClick={() => setGridCols(prev => Math.max(1, prev - 1))}
+                                            className="h-6 w-6 border border-slate-200 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-50 transition text-xs font-bold"
+                                          >-</button>
+                                          <span className="text-xs font-black text-slate-700 w-5 text-center">{gridCols}</span>
+                                          <button
+                                            onClick={() => setGridCols(prev => Math.min(15, prev + 1))}
+                                            className="h-6 w-6 border border-slate-200 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-50 transition text-xs font-bold"
+                                          >+</button>
+                                        </div>
+                                        <div className="h-4 w-px bg-slate-200" />
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="text-[9px] font-bold text-blue-500 uppercase tracking-wider">Selected</span>
+                                          <span className="text-xs font-black text-blue-600">{selectedBoxes.size}</span>
+                                        </div>
+                                      </div>
 
-                                        {/* Sensors */}
-                                        {canvasSensors.map((sensor) => {
-                                          const isTemp = sensor.type === 'temp';
-                                          const isHumid = sensor.type === 'humidity';
-                                          const color = isTemp ? '#f43f5e' : isHumid ? '#0ea5e9' : '#f59e0b';
+                                      {/* Clickable Grid */}
+                                      <div 
+                                        className="inline-grid gap-[3px] p-2 bg-slate-50/70 rounded-2xl border border-slate-100"
+                                        style={{ gridTemplateColumns: `repeat(${gridCols}, 1fr)` }}
+                                      >
+                                        {Array.from({ length: gridRows * gridCols }).map((_, idx) => {
+                                          const isSelected = selectedBoxes.has(idx);
                                           return (
-                                            <g key={sensor.id}>
-                                              <circle
-                                                cx={sensor.x}
-                                                cy={sensor.y}
-                                                r="10"
-                                                fill={color}
-                                                fillOpacity="0.2"
-                                                stroke={color}
-                                                strokeWidth="1.2"
-                                              />
-                                              <circle cx={sensor.x} cy={sensor.y} r="2.5" fill={color} />
-                                              <text
-                                                x={sensor.x}
-                                                y={sensor.y + 2.5}
-                                                textAnchor="middle"
-                                                fill={color}
-                                                fontSize="7"
-                                                fontWeight="bold"
-                                              >
-                                                {sensor.type[0].toUpperCase()}
-                                              </text>
-                                            </g>
+                                            <button
+                                              key={idx}
+                                              onClick={() => {
+                                                setSelectedBoxes(prev => {
+                                                  const next = new Set(prev);
+                                                  if (next.has(idx)) {
+                                                    next.delete(idx);
+                                                  } else {
+                                                    next.add(idx);
+                                                  }
+                                                  return next;
+                                                });
+                                              }}
+                                              className={`w-[28px] h-[28px] rounded-md border transition-all duration-150 ${
+                                                isSelected
+                                                  ? 'bg-blue-500 border-blue-600 shadow-sm shadow-blue-500/30 scale-105'
+                                                  : 'bg-white border-slate-200/80 hover:border-blue-300 hover:bg-blue-50'
+                                              }`}
+                                              title={`Space ${idx + 1}`}
+                                            />
                                           );
                                         })}
-                                      </svg>
-                                    )}
-
-                                    {activePlacementTool && (
-                                      <div className="absolute top-2 left-2 bg-slate-800/80 border border-slate-700 text-slate-300 px-1.5 py-0.5 rounded text-[8px] font-mono pointer-events-none uppercase tracking-wider">
-                                        Tool: {activePlacementTool}
                                       </div>
-                                    )}
+
+                                      <button
+                                        onClick={handleCreateRoomsLayout}
+                                        disabled={selectedBoxes.size === 0}
+                                        className={`text-[10px] font-black uppercase tracking-wider px-8 py-3 rounded-xl shadow-md transition active:scale-95 flex items-center gap-2 ${
+                                          selectedBoxes.size > 0
+                                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/15'
+                                            : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                                        }`}
+                                      >
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                        Create Floor Plan
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    /* --- Layout Editor Canvas Mode --- */
+                                    <div className="relative w-full h-full flex flex-col items-center justify-center">
+                                      
+                                      {/* Canvas stats and controls panel */}
+                                      <div className="absolute top-0 left-0 right-0 flex items-center justify-between z-10 pointer-events-none">
+                                        {/* Stats Tags */}
+                                        <div className="flex items-center gap-2 pointer-events-auto">
+                                          <span className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-full px-3 py-1 text-[9px] font-black text-slate-600 shadow-sm uppercase tracking-wide">
+                                            🏢 {activeDesignerFloor.floorName}
+                                          </span>
+                                          <span className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-full px-3 py-1 text-[9px] font-black text-slate-600 shadow-sm uppercase tracking-wide">
+                                            🎛️ {canvasRooms.length} spaces
+                                          </span>
+                                          <span className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-full px-3 py-1 text-[9px] font-black text-slate-600 shadow-sm uppercase tracking-wide">
+                                            📐 {canvasRooms.reduce((sum, r) => sum + r.area, 0).toLocaleString()} m² total
+                                          </span>
+                                        </div>
+
+                                        {/* Canvas Actions */}
+                                        <div className="flex items-center gap-1.5 pointer-events-auto">
+                                          <button
+                                            onClick={handleAutoArrangeRooms}
+                                            className="bg-white hover:bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-[10px] font-bold text-slate-600 shadow-sm transition flex items-center gap-1"
+                                          >
+                                            <Sparkles className="w-3 h-3 text-blue-500" />
+                                            <span>Auto Arrange</span>
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {/* Scaleable Interactive Canvas Container — fills full available space */}
+                                      <div 
+                                        ref={canvasRef}
+                                        onClick={handleCanvasClick}
+                                        onMouseMove={handleCanvasMouseMove}
+                                        onMouseUp={handleCanvasMouseUp}
+                                        onMouseLeave={handleCanvasMouseLeave}
+                                        className="relative bg-white border border-slate-200 rounded-2xl shadow-lg shadow-slate-200/50 overflow-hidden w-full h-full"
+                                        style={{ 
+                                          transform: `scale(${designerScale})`,
+                                          transformOrigin: 'center center',
+                                          transition: 'transform 0.15s ease-out',
+                                          cursor: activeToolbarTool === 'draw_room' ? 'crosshair' : 'grab'
+                                        }}
+                                      >
+                                        <div className="absolute inset-0 bg-[linear-gradient(rgba(0,0,0,0.015)_1px,transparent_1px),linear-gradient(90deg,rgba(0,0,0,0.015)_1px,transparent_1px)] bg-[size:16px_16px]" />
+                                        
+                                        {/* Empty Canvas Instructions */}
+                                        {canvasRooms.length === 0 && (
+                                          <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none select-none">
+                                            <div className="h-12 w-12 rounded-2xl bg-blue-50 text-blue-500 flex items-center justify-center shadow-inner mb-3">
+                                              <LayoutGrid className="w-6 h-6 animate-pulse" />
+                                            </div>
+                                            <p className="text-xs font-black text-slate-700 uppercase tracking-wide">Empty Floor Plan</p>
+                                            <p className="text-[9px] text-slate-400 font-bold max-w-xs mt-1 leading-normal uppercase tracking-wider">
+                                              Select the <span className="text-blue-500">Draw Room</span> tool on the left, then click anywhere on the canvas to place a space box.
+                                            </p>
+                                          </div>
+                                        )}
+                                        
+                                        {/* Rooms List */}
+                                        {canvasRooms.map((room) => {
+                                          const isSelected = selectedRoomId === room.id;
+                                          
+                                          // Pick Lucide Icon based on type
+                                          let RoomIcon = LayoutGrid;
+                                          if (room.type === 'Electrical Room') RoomIcon = Zap;
+                                          else if (room.type === 'Meeting Room') RoomIcon = Users;
+                                          else if (room.type === 'Workstation') RoomIcon = Monitor;
+                                          else if (room.type === 'Server Room') RoomIcon = Database;
+                                          else if (room.type === 'Corridor') RoomIcon = Navigation;
+
+                                          return (
+                                            <div
+                                              key={room.id}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSelectedRoomId(room.id);
+                                              }}
+                                              onMouseDown={(e) => {
+                                                if (activeToolbarTool === 'select') {
+                                                  e.stopPropagation();
+                                                  setSelectedRoomId(room.id);
+                                                  setDraggingRoomId(room.id);
+                                                  const rect = e.currentTarget.getBoundingClientRect();
+                                                  dragOffsetRef.current = {
+                                                    x: e.clientX - rect.left,
+                                                    y: e.clientY - rect.top
+                                                  };
+                                                }
+                                              }}
+                                              className={`absolute rounded-xl border p-2 flex flex-col justify-between transition-all select-none group/room ${
+                                                isSelected 
+                                                  ? 'ring-2 ring-blue-500 border-transparent scale-[1.02] z-30 shadow-md' 
+                                                  : 'hover:border-slate-350 hover:shadow-sm z-20'
+                                              } ${
+                                                room.criticalZone ? 'ring-1 ring-red-400/60' : ''
+                                              }`}
+                                              style={{
+                                                left: `${room.x}px`,
+                                                top: `${room.y}px`,
+                                                width: `${room.w}px`,
+                                                height: `${room.h}px`,
+                                                backgroundColor: room.criticalZone ? '#FEF2F2' : room.fillColor,
+                                                borderColor: isSelected ? 'transparent' : (room.criticalZone ? '#F87171' : room.strokeColor),
+                                                cursor: activeToolbarTool === 'select' ? 'move' : 'pointer'
+                                              }}
+                                            >
+                                              {/* Critical Zone badge */}
+                                              {room.criticalZone && (
+                                                <div className="absolute -top-1.5 -right-1.5 bg-red-500 rounded-full p-0.5 z-40 shadow-sm shadow-red-500/30">
+                                                  <AlertTriangle className="w-2.5 h-2.5 text-white" />
+                                                </div>
+                                              )}
+
+                                              {/* Door indicator */}
+                                              {!room.isCorridor && (
+                                                <div
+                                                  className="absolute bg-amber-400 z-30 rounded-sm"
+                                                  style={{
+                                                    ...(room.doorPosition === 'bottom' ? { bottom: -3, left: '50%', transform: 'translateX(-50%)', width: 20, height: 5 } : {}),
+                                                    ...(room.doorPosition === 'top' ? { top: -3, left: '50%', transform: 'translateX(-50%)', width: 20, height: 5 } : {}),
+                                                    ...(room.doorPosition === 'left' ? { left: -3, top: '50%', transform: 'translateY(-50%)', width: 5, height: 20 } : {}),
+                                                    ...(room.doorPosition === 'right' ? { right: -3, top: '50%', transform: 'translateY(-50%)', width: 5, height: 20 } : {}),
+                                                  }}
+                                                  title={`Door (${room.doorPosition})`}
+                                                />
+                                              )}
+
+                                              {/* Room header details */}
+                                              <div className="flex items-center justify-between">
+                                                <div className="flex items-center gap-1 text-[8px] font-bold text-slate-500 uppercase tracking-wider">
+                                                  {room.isCorridor ? (
+                                                    <Navigation className="w-2.5 h-2.5 shrink-0 text-slate-400" />
+                                                  ) : (
+                                                    <RoomIcon className="w-2.5 h-2.5 shrink-0" style={{ color: room.strokeColor }} />
+                                                  )}
+                                                  <span className="truncate max-w-[120px]">
+                                                    {room.type || room.name || '—'}
+                                                  </span>
+                                                </div>
+                                                {!room.isCorridor && (
+                                                  <DoorOpen className="w-3 h-3 text-amber-500 opacity-60" />
+                                                )}
+                                              </div>
+                                              
+                                              {/* Room Center content label */}
+                                              {!room.isCorridor ? (
+                                                <div className="flex-1 flex items-center justify-center">
+                                                  <span 
+                                                    className="text-[10px] font-extrabold uppercase tracking-wide truncate block"
+                                                    style={{ color: room.criticalZone ? '#DC2626' : room.strokeColor }}
+                                                  >
+                                                    {room.type || room.name || 'Unconfigured'}
+                                                  </span>
+                                                </div>
+                                              ) : (
+                                                <div className="flex-1 flex items-center justify-center">
+                                                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Corridor</span>
+                                                </div>
+                                              )}
+
+                                              {/* Footer area metrics */}
+                                              {!room.isCorridor && (
+                                                <div className="flex items-center justify-between text-[7px] font-bold text-slate-400 uppercase tracking-wider">
+                                                  <span>{room.area > 0 ? `${room.area} m²` : '— m²'}</span>
+                                                  {room.capacity > 0 ? <span>Cap: {room.capacity}</span> : <span>— Cap</span>}
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+
+                                      {/* Bottom Zoom Controls */}
+                                      <div className="absolute bottom-0 right-0 bg-white/90 backdrop-blur-md border border-slate-200 rounded-xl px-2.5 py-1.5 flex items-center gap-2 shadow-sm">
+                                        <span className="text-[9px] font-black font-mono text-slate-500">
+                                          {Math.round(designerScale * 100)}%
+                                        </span>
+                                        <div className="h-3.5 w-px bg-slate-200" />
+                                        <button 
+                                          onClick={() => setDesignerScale(prev => Math.max(0.6, prev - 0.1))}
+                                          className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:bg-slate-100 font-extrabold transition text-xs"
+                                        >
+                                          -
+                                        </button>
+                                        <button 
+                                          onClick={() => setDesignerScale(prev => Math.min(2.0, prev + 0.1))}
+                                          className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:bg-slate-100 font-extrabold transition text-xs"
+                                        >
+                                          +
+                                        </button>
+                                        <button 
+                                          onClick={() => setDesignerScale(1)}
+                                          className="w-5 h-5 rounded flex items-center justify-center text-slate-500 hover:bg-slate-100 transition"
+                                          title="Reset View"
+                                        >
+                                          <Maximize2 className="w-3 h-3" />
+                                        </button>
+                                      </div>
+
+                                    </div>
+                                  )}
+
+                                </div>
+
+                                {/* 3. Right Sidebar Properties — only visible when floor plan is started */}
+                                {isFloorPlanStarted && (
+                                <div className="shrink-0 w-76 bg-white border-l border-slate-200 flex flex-col shadow-sm">
+                                  {/* Sidebar Header */}
+                                  <div className="px-4 py-3 border-b border-slate-150 bg-slate-50/50 flex items-center justify-between">
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-700">Properties</span>
+                                  </div>
+
+                                  {/* Sidebar Content */}
+                                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                                    {(() => {
+                                      const selectedRoom = canvasRooms.find(r => r.id === selectedRoomId);
+                                      if (!selectedRoom) {
+                                        return (
+                                          <div className="h-full flex flex-col items-center justify-center text-center p-3 text-slate-400">
+                                            <Info className="w-8 h-8 text-slate-300 mb-2" />
+                                            <p className="text-[10px] font-bold uppercase tracking-wide">
+                                              No Space Selected
+                                            </p>
+                                            <p className="text-[9px] text-slate-400 mt-1">
+                                              Click any room box on the canvas to view and edit its properties.
+                                            </p>
+                                          </div>
+                                        );
+                                      }
+
+                                      return (
+                                        <div className="space-y-4">
+                                          {/* Room Title */}
+                                          <div className="bg-slate-50 border border-slate-150 rounded-2xl p-3 flex items-center gap-3">
+                                            <div 
+                                              className="h-9 w-9 rounded-xl flex items-center justify-center text-white shadow"
+                                              style={{ backgroundColor: selectedRoom.strokeColor }}
+                                            >
+                                              <LayoutGrid className="w-4.5 h-4.5" />
+                                            </div>
+                                            <div className="leading-tight">
+                                              <span className="text-[11px] font-black text-slate-800 tracking-wide block truncate max-w-[170px]">
+                                                {selectedRoom.type || 'Unconfigured Space'}
+                                              </span>
+                                              <span className="text-[9px] text-slate-400 font-bold">
+                                                {selectedRoom.subclass || (selectedRoom.name ? selectedRoom.name : 'Select a space type')}
+                                              </span>
+                                            </div>
+                                          </div>
+
+                                          {/* Metrics Badges */}
+                                          <div className="grid grid-cols-3 gap-1.5">
+                                            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                                              <span className="text-[10px] font-black text-slate-700 font-mono">
+                                                {selectedRoom.area} m²
+                                              </span>
+                                              <p className="text-[7.5px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">Area</p>
+                                            </div>
+                                            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                                              <span className="text-[10px] font-black text-slate-700 font-mono">
+                                                {selectedRoom.capacity}
+                                              </span>
+                                              <p className="text-[7.5px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">Capacity</p>
+                                            </div>
+                                            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                                              <span className="text-[10px] font-black text-slate-700 font-mono">
+                                                {selectedRoom.height} m
+                                              </span>
+                                              <p className="text-[7.5px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">Height</p>
+                                            </div>
+                                          </div>
+
+                                          <div className="h-px bg-slate-100" />
+
+                                          {/* Properties Form */}
+                                          <div className="space-y-3">
+                                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider">General</span>
+                                            
+                                            <div>
+                                              <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Space Name</label>
+                                              <input
+                                                type="text"
+                                                value={selectedRoom.name}
+                                                onChange={(e) => {
+                                                  const val = e.target.value;
+                                                  setCanvasRooms(prev => prev.map(r => {
+                                                    if (r.id === selectedRoom.id) {
+                                                      let code = '';
+                                                      if (r.type === 'Electrical Room') code = 'S-007';
+                                                      else if (r.type === 'Meeting Room') code = 'M-001';
+                                                      else if (r.type === 'Workstation') code = 'W-012';
+                                                      else if (r.type === 'Server Room') code = 'SR-04';
+                                                      else if (r.type === 'Corridor') code = 'C-01';
+                                                      else code = 'O-02';
+                                                      const newSubclass = `${code} - ${val}`;
+                                                      return { ...r, name: val, subclass: newSubclass };
+                                                    }
+                                                    return r;
+                                                  }));
+                                                }}
+                                                className="h-8.5 w-full border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:border-blue-500"
+                                              />
+                                            </div>
+
+                                            <div>
+                                              <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Space Type</label>
+                                              <div className="flex gap-1.5 items-center">
+                                                <select
+                                                  value={selectedRoom.type}
+                                                  onChange={(e) => {
+                                                    const val = e.target.value;
+                                                    setCanvasRooms(prev => prev.map(r => {
+                                                      if (r.id === selectedRoom.id) {
+                                                        const colors = getSpaceColors(val);
+                                                        let code = '';
+                                                        if (val === 'Electrical Room') code = 'S-007';
+                                                        else if (val === 'Meeting Room') code = 'M-001';
+                                                        else if (val === 'Workstation') code = 'W-012';
+                                                        else if (val === 'Server Room') code = 'SR-04';
+                                                        else if (val === 'Corridor') code = 'C-01';
+                                                        else if (val === 'Office') code = 'O-02';
+                                                        else code = 'C-99';
+                                                        const newSubclass = `${code} - ${r.name || val}`;
+                                                        return {
+                                                          ...r,
+                                                          type: val,
+                                                          fillColor: colors.fillColor,
+                                                          strokeColor: colors.strokeColor,
+                                                          subclass: newSubclass
+                                                        };
+                                                      }
+                                                      return r;
+                                                    }));
+                                                  }}
+                                                  className="h-8.5 flex-1 border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:border-blue-500"
+                                                >
+                                                  <option value="">Select Space Type</option>
+                                                  {spaceTypes.map(type => (
+                                                    <option key={type}>{type}</option>
+                                                  ))}
+                                                </select>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const newType = prompt('Enter custom space type name:');
+                                                    if (newType && newType.trim()) {
+                                                      const cleanType = newType.trim();
+                                                      if (!spaceTypes.includes(cleanType)) {
+                                                        setSpaceTypes(prev => [...prev, cleanType]);
+                                                      }
+                                                      setCanvasRooms(prev => prev.map(r => {
+                                                        if (r.id === selectedRoom.id) {
+                                                          const colors = getSpaceColors(cleanType);
+                                                          const newSubclass = `C-99 - ${r.name || cleanType}`;
+                                                          return {
+                                                            ...r,
+                                                            type: cleanType,
+                                                            fillColor: colors.fillColor,
+                                                            strokeColor: colors.strokeColor,
+                                                            subclass: newSubclass
+                                                          };
+                                                        }
+                                                        return r;
+                                                      }));
+                                                    }
+                                                  }}
+                                                  className="h-8.5 px-2 bg-blue-50 border border-blue-200 text-blue-600 rounded-lg text-xs font-bold hover:bg-blue-100 transition flex items-center justify-center gap-1 shrink-0"
+                                                  title="Add Custom Type"
+                                                >
+                                                  <Plus className="w-3.5 h-3.5" />
+                                                  <span>Add</span>
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-2">
+                                              <div>
+                                                <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Area (m²)</label>
+                                                <input
+                                                  type="number"
+                                                  value={selectedRoom.area || ''}
+                                                  onChange={(e) => {
+                                                    const val = parseInt(e.target.value) || 0;
+                                                    setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, area: val } : r));
+                                                  }}
+                                                  className="h-8.5 w-full border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:border-blue-500 font-mono"
+                                                />
+                                              </div>
+                                              <div>
+                                                <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Floor Height (m)</label>
+                                                <input
+                                                  type="number"
+                                                  step="0.1"
+                                                  value={selectedRoom.height || ''}
+                                                  onChange={(e) => {
+                                                    const val = parseFloat(e.target.value) || 0;
+                                                    setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, height: val } : r));
+                                                  }}
+                                                  className="h-8.5 w-full border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:border-blue-500 font-mono"
+                                                />
+                                              </div>
+                                            </div>
+
+                                            <div className="h-px bg-slate-100 pt-1" />
+
+                                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">Operations</span>
+
+                                            <div>
+                                              <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Department</label>
+                                              <input
+                                                type="text"
+                                                value={selectedRoom.department}
+                                                onChange={(e) => {
+                                                  const val = e.target.value;
+                                                  setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, department: val } : r));
+                                                }}
+                                                className="h-8.5 w-full border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:border-blue-500"
+                                              />
+                                            </div>
+
+                                            <div>
+                                              <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Occupancy Capacity</label>
+                                              <div className="flex items-center gap-1.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, capacity: Math.max(0, r.capacity - 1) } : r));
+                                                  }}
+                                                  className="h-8.5 w-8.5 shrink-0 border border-slate-200 bg-white rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-50 transition"
+                                                >
+                                                  <Minus className="h-3.5 w-3.5" />
+                                                </button>
+                                                <span className="flex-1 text-center text-xs font-black font-mono text-slate-800 bg-white border border-slate-200 rounded-lg py-2">
+                                                  {selectedRoom.capacity}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, capacity: r.capacity + 1 } : r));
+                                                  }}
+                                                  className="h-8.5 w-8.5 shrink-0 border border-slate-200 bg-white rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-50 transition"
+                                                >
+                                                  <Plus className="h-3.5 w-3.5" />
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div>
+                                              <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider mb-1 block">Energy Category</label>
+                                              <div className="flex gap-1 p-0.5 bg-slate-100 rounded-lg">
+                                                {['low', 'medium', 'high'].map((cat) => (
+                                                  <button
+                                                    key={cat}
+                                                    onClick={() => {
+                                                      setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, energyCategory: cat as any } : r));
+                                                    }}
+                                                    className={`flex-1 py-1 rounded text-[9px] font-black uppercase tracking-wider transition ${
+                                                      selectedRoom.energyCategory === cat
+                                                        ? 'bg-white text-blue-600 shadow-sm'
+                                                        : 'text-slate-400 hover:text-slate-600'
+                                                    }`}
+                                                  >
+                                                    {cat}
+                                                  </button>
+                                                ))}
+                                              </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between pt-2">
+                                              <div className="leading-tight">
+                                                <span className="text-[9px] font-extrabold text-slate-700 uppercase tracking-wide block">Critical Zone</span>
+                                                <span className="text-[8px] text-slate-400 font-semibold mt-0.5">Triggers priority alerts</span>
+                                              </div>
+                                              <div className="flex gap-1 p-0.5 bg-slate-100 rounded-lg">
+                                                <button
+                                                  onClick={() => setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, criticalZone: true } : r))}
+                                                  className={`px-3 py-1 rounded text-[9px] font-black uppercase tracking-wider transition ${
+                                                    selectedRoom.criticalZone
+                                                      ? 'bg-red-500 text-white shadow-sm'
+                                                      : 'text-slate-400 hover:text-slate-600'
+                                                  }`}
+                                                >
+                                                  ON
+                                                </button>
+                                                <button
+                                                  onClick={() => setCanvasRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, criticalZone: false } : r))}
+                                                  className={`px-3 py-1 rounded text-[9px] font-black uppercase tracking-wider transition ${
+                                                    !selectedRoom.criticalZone
+                                                      ? 'bg-white text-slate-700 shadow-sm'
+                                                      : 'text-slate-400 hover:text-slate-600'
+                                                  }`}
+                                                >
+                                                  OFF
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
+                                )}
+
                               </div>
 
-                              <div className="flex justify-end gap-1.5 border-t border-slate-100 pt-2.5">
-                                <button
-                                  onClick={() => setActiveDesignerFloor(null)}
-                                  className="h-7 px-3 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-500 hover:bg-slate-50 transition"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  onClick={handleSaveFloorPlan}
-                                  className="h-7 px-3 rounded-md bg-blue-600 hover:bg-blue-700 text-[10px] font-bold text-white shadow-md shadow-blue-600/10 transition"
-                                >
-                                  Save Floor Plan
-                                </button>
-                              </div>
                             </div>
                           ) : (
                             <div className="space-y-2">
@@ -1467,9 +2408,7 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
                                   const plan = plans[name] || { completed: false, sensors: [], walls: [] };
                                   const isCompleted = plan.completed;
                                   
-                                  // Lock the last floor dynamically if first floor is not completed to show Lock mockup state
-                                  const is1stFloorCompleted = plans['1st Floor']?.completed;
-                                  const isLocked = name === 'Third Floor' && !is1stFloorCompleted;
+                                  const isLocked = false;
 
                                   return (
                                     <button
@@ -1575,7 +2514,7 @@ export function AddSiteWizard({ onCancel, onComplete }: AddSiteWizardProps) {
         </button>
 
         <Button
-          onClick={() => isFullyComplete && onComplete({ name: siteName, lat, lng, category })}
+          onClick={() => isFullyComplete && onComplete({ name: siteName, lat, lng, category, buildingData })}
           disabled={!isFullyComplete}
           className={`text-xs px-5 ${
             isFullyComplete

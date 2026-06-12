@@ -21,6 +21,7 @@ import { Site3DView } from '../../06_components/06_C_dashboard/06_C_06_Site3DVie
 import { Site2DView } from '../../06_components/06_C_dashboard/06_C_01_Site2DView';
 import { RecommendedCards } from '../../06_components/06_C_dashboard/06_C_02_RecommendedCards';
 import { EnergyMix } from '../../06_components/06_C_dashboard/06_C_03_EnergyMix';
+import { BuildingInfo } from '../../types/floor';
 
 export interface SiteItem {
   id: string;
@@ -31,17 +32,34 @@ export interface SiteItem {
   lat?: number;
   lng?: number;
   color?: string;
+  buildingData?: BuildingInfo[];
 }
 
 interface DashboardPageProps {
   onLogout: () => void;
   onAddSite: () => void;
+  onBack?: () => void;
+  onViewFloorPlan?: () => void;
   sitesList?: SiteItem[];
+  selectedSiteId?: string;
+  onSelectSite?: (siteId: string) => void;
 }
 
-export function DashboardPage({ onLogout, onAddSite, sitesList: propSitesList }: DashboardPageProps) {
+export function DashboardPage({ 
+  onLogout, 
+  onAddSite, 
+  onBack, 
+  onViewFloorPlan, 
+  sitesList: propSitesList,
+  selectedSiteId: propSelectedSiteId,
+  onSelectSite: propOnSelectSite
+}: DashboardPageProps) {
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
-  const [selectedSiteId, setSelectedSiteId] = useState('site1');
+  const [localSelectedSiteId, setLocalSelectedSiteId] = useState('site1');
+  
+  const selectedSiteId = propSelectedSiteId !== undefined ? propSelectedSiteId : localSelectedSiteId;
+  const setSelectedSiteId = propOnSelectSite !== undefined ? propOnSelectSite : setLocalSelectedSiteId;
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'sites' | 'alerts' | 'reports'>('sites');
   const [showSitesList, setShowSitesList] = useState(true);
@@ -188,7 +206,12 @@ export function DashboardPage({ onLogout, onAddSite, sitesList: propSitesList }:
                     transition={{ duration: 0.2 }}
                     className="absolute inset-0"
                   >
-                    <Site3DView zoomCommand={zoomCommand} sites={sitesList} />
+                    <Site3DView 
+                      zoomCommand={zoomCommand} 
+                      sites={sitesList} 
+                      selectedId={selectedSiteId}
+                      onSelect={setSelectedSiteId}
+                    />
                   </motion.div>
                 ) : (
                   <motion.div
@@ -199,7 +222,12 @@ export function DashboardPage({ onLogout, onAddSite, sitesList: propSitesList }:
                     transition={{ duration: 0.2 }}
                     className="absolute inset-0"
                   >
-                    <Site2DView zoomCommand={zoomCommand} sites={sitesList} />
+                    <Site2DView 
+                      zoomCommand={zoomCommand} 
+                      sites={sitesList} 
+                      selectedId={selectedSiteId}
+                      onSelect={setSelectedSiteId}
+                    />
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -213,7 +241,7 @@ export function DashboardPage({ onLogout, onAddSite, sitesList: propSitesList }:
               </div>
 
               <div className="absolute top-3 left-3 z-[1000]">
-                <button onClick={onLogout} className="h-8 px-3 rounded-lg bg-white/90 backdrop-blur-md border border-slate-200 shadow-sm flex items-center gap-1.5 text-slate-500 hover:bg-white hover:text-slate-800 transition" aria-label="Back">
+                <button onClick={onBack || onLogout} className="h-8 px-3 rounded-lg bg-white/90 backdrop-blur-md border border-slate-200 shadow-sm flex items-center gap-1.5 text-slate-500 hover:bg-white hover:text-slate-800 transition" aria-label="Back">
                   <ChevronLeft className="h-4 w-4" />
                   <span className="text-xs font-bold">Back</span>
                 </button>
@@ -322,12 +350,14 @@ export function DashboardPage({ onLogout, onAddSite, sitesList: propSitesList }:
               </div>
 
               {/* ── FLOATING OVERLAY: Alert Summary ── */}
-              {viewMode === '3d' && (
-                <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-red-500/90 backdrop-blur-md text-white rounded-xl px-3 py-2 shadow-md text-[10px] font-bold">
-                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
-                  Alert Active
-                </div>
-              )}
+              <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2">
+                {viewMode === '3d' && (
+                  <div className="flex items-center gap-2 bg-red-500/90 backdrop-blur-md text-white rounded-xl px-3 py-2 shadow-md text-[10px] font-bold">
+                    <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                    Alert Active
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* ──── Recommended Cards + Energy Mix row ──── */}

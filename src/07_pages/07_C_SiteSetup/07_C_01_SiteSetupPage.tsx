@@ -10,8 +10,10 @@ import {
 import { AddSiteWizard } from '../../06_components/06_C_dashboard/06_C_04_AddSiteWizard';
 import { AISetupAssistant } from '../../06_components/06_C_dashboard/06_C_05_AISetupAssistant';
 
+import { BuildingInfo } from '../../types/floor';
+
 interface SiteSetupPageProps {
-  onComplete: (siteData: { name: string, lat: string, lng: string, category: string }) => void;
+  onComplete: (siteData: { name: string, lat: string, lng: string, category: string, buildingData: BuildingInfo[] }) => void;
   onBack: () => void;
 }
 

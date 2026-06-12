@@ -249,6 +249,18 @@ function Scene({
     }
   }, [zoomCommand]);
 
+  useEffect(() => {
+    if (selectedId && controlsRef.current) {
+      const selectedBuilding = buildings.find(b => b.id === selectedId);
+      if (selectedBuilding) {
+        const controls = controlsRef.current;
+        const [bx, by, bz] = selectedBuilding.position;
+        controls.target.set(bx, by + selectedBuilding.size[1] / 4, bz);
+        controls.update();
+      }
+    }
+  }, [selectedId, buildings]);
+
   return (
     <>
       {/* Lighting setup to match the bright, soft look of the image */}
@@ -314,14 +326,30 @@ function Scene({
 }
 
 /* ───────── Export ───────── */
-export function Site3DView({ zoomCommand, sites = [] }: { zoomCommand?: { type: 'in' | 'out' | 'reset', timestamp: number } | null, sites?: any[] }) {
+export function Site3DView({ 
+  zoomCommand, 
+  sites = [],
+  selectedId: propSelectedId,
+  onSelect: propOnSelect
+}: { 
+  zoomCommand?: { type: 'in' | 'out' | 'reset', timestamp: number } | null, 
+  sites?: any[],
+  selectedId?: string | null,
+  onSelect?: (id: string) => void
+}) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const dynamicBuildings = useMemo(() => {
     return sites.map((site, idx) => generateBuildingData(site, idx));
   }, [sites]);
 
-  const [selectedId, setSelectedId] = useState<string | null>(dynamicBuildings[0]?.id || null);
+  const [localSelectedId, setLocalSelectedId] = useState<string | null>(dynamicBuildings[0]?.id || null);
+  const selectedId = propSelectedId !== undefined ? propSelectedId : localSelectedId;
+  
+  const setSelectedId = (id: string) => {
+    if (propOnSelect) propOnSelect(id);
+    else setLocalSelectedId(id);
+  };
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#F8FAFC]">

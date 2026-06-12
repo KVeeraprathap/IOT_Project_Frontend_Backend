@@ -26,7 +26,13 @@ function createCustomIcon(point: any, isHovered: boolean) {
   });
 }
 
-function MapController({ zoomCommand }: { zoomCommand?: { type: string; timestamp: number } | null }) {
+function MapController({ 
+  zoomCommand, 
+  selectedSite 
+}: { 
+  zoomCommand?: { type: string; timestamp: number } | null;
+  selectedSite?: any;
+}) {
   const map = useMap();
   useEffect(() => {
     if (!zoomCommand) return;
@@ -34,11 +40,30 @@ function MapController({ zoomCommand }: { zoomCommand?: { type: string; timestam
     if (zoomCommand.type === 'out') map.zoomOut();
     if (zoomCommand.type === 'reset') map.setView([-10, -60], 4);
   }, [zoomCommand, map]);
+
+  useEffect(() => {
+    if (selectedSite && selectedSite.lat !== undefined && selectedSite.lng !== undefined) {
+      map.setView([selectedSite.lat, selectedSite.lng], 6, { animate: true });
+    }
+  }, [selectedSite, map]);
+
   return null;
 }
 
-export function Site2DView({ zoomCommand, sites = [] }: { zoomCommand?: { type: 'in' | 'out' | 'reset', timestamp: number } | null, sites?: any[] }) {
+export function Site2DView({ 
+  zoomCommand, 
+  sites = [],
+  selectedId,
+  onSelect
+}: { 
+  zoomCommand?: { type: 'in' | 'out' | 'reset', timestamp: number } | null, 
+  sites?: any[],
+  selectedId?: string | null,
+  onSelect?: (id: string) => void
+}) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  
+  const selectedSite = sites.find(s => s.id === selectedId);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0A1A2A]">
@@ -49,22 +74,23 @@ export function Site2DView({ zoomCommand, sites = [] }: { zoomCommand?: { type: 
         className="w-full h-full"
         style={{ background: '#0A1A2A' }}
       >
-        <MapController zoomCommand={zoomCommand} />
+        <MapController zoomCommand={zoomCommand} selectedSite={selectedSite} />
         
-        {/* CartoDB Dark Matter tile layer for the dark map effect */}
+        {/* Google Maps Roadmap Tiles */}
         <TileLayer
-          url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
+          attribution="&copy; Google Maps"
         />
 
         {sites.filter(s => s.lat !== undefined && s.lng !== undefined).map((point) => (
           <Marker
             key={point.id}
             position={[point.lat, point.lng]}
-            icon={createCustomIcon(point, hoveredId === point.id)}
+            icon={createCustomIcon(point, hoveredId === point.id || selectedId === point.id)}
             eventHandlers={{
               mouseover: () => setHoveredId(point.id),
               mouseout: () => setHoveredId(null),
+              click: () => onSelect && onSelect(point.id),
             }}
           />
         ))}
