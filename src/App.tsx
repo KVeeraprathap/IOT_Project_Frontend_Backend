@@ -29,10 +29,64 @@ const initialSensors: SensorItem[] = [
 ];
 
 const initialSites: SiteItem[] = [
-  { id: 'site1', name: 'Logos', category: 'Corporate Campus', status: 'critical', load: '1,502 kWh', lat: 4.5, lng: -65.0, color: '#EF4444' },
-  { id: 'site2', name: 'Brazilia', category: 'Industrial Park', status: 'optimal', load: '1,092 kWh', lat: -15.8, lng: -47.9, color: '#10B981' },
-  { id: 'site3', name: 'Lima', category: 'Research Facility', status: 'optimal', load: '393 kWh', lat: -12.0, lng: -77.0, color: '#10B981' },
-  { id: 'site4', name: 'San Francisco', category: 'Corporate Campus', status: 'warning', load: '850 kWh', lat: -0.2, lng: -78.5, color: '#F59E0B' },
+  {
+    id: 'site1',
+    name: 'Logos',
+    category: 'Corporate Campus',
+    status: 'critical',
+    load: '1,502 kWh',
+    lat: 4.5,
+    lng: -65.0,
+    color: '#EF4444',
+    buildingData: [
+      { name: 'Factory Alpha', floors: 3, file: null, alertFloors: [1, 3], lat: '4.5000', lng: '-65.0000' },
+      { name: 'Silo Yard', floors: 1, file: null, lat: '4.4998', lng: '-65.0003' },
+      { name: 'Research Wing', floors: 2, file: null, alertFloors: [2], lat: '4.5002', lng: '-64.9997' }
+    ]
+  },
+  {
+    id: 'site2',
+    name: 'Brazilia',
+    category: 'Industrial Park',
+    status: 'optimal',
+    load: '1,092 kWh',
+    lat: -15.8,
+    lng: -47.9,
+    color: '#10B981',
+    buildingData: [
+      { name: 'HQ Tower', floors: 12, file: null, lat: '-15.8000', lng: '-47.9000' },
+      { name: 'Annex Bldg', floors: 6, file: null, lat: '-15.8003', lng: '-47.8997' }
+    ]
+  },
+  {
+    id: 'site3',
+    name: 'Lima',
+    category: 'Research Facility',
+    status: 'optimal',
+    load: '393 kWh',
+    lat: -12.0,
+    lng: -77.0,
+    color: '#10B981',
+    buildingData: [
+      { name: 'Reactor Ring', floors: 2, file: null, lat: '-12.0000', lng: '-77.0000' },
+      { name: 'Sub-Lab', floors: 1, file: null, lat: '-11.9997', lng: '-77.0003' }
+    ]
+  },
+  {
+    id: 'site4',
+    name: 'San Francisco',
+    category: 'Corporate Campus',
+    status: 'warning',
+    load: '850 kWh',
+    lat: 37.4275,
+    lng: -122.0776,
+    color: '#F59E0B',
+    buildingData: [
+      { name: 'Main Dome', floors: 20, file: null, alertFloors: [4, 9], lat: '37.4275', lng: '-122.0776' },
+      { name: 'West Wing', floors: 2, file: null, lat: '37.4272', lng: '-122.0782' },
+      { name: 'East Wing', floors: 3, file: null, lat: '37.4273', lng: '-122.0770' }
+    ]
+  },
 ];
 
 import { BuildingInfo } from './types/floor';
@@ -63,7 +117,9 @@ function App() {
 
   const [sites, setSites] = useState<SiteItem[]>(initialSites);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('site1');
-  
+  // Which view the dashboard opens in: 2D/3D map ('overall') or widgets ('site-details').
+  const [dashboardInitialView, setDashboardInitialView] = useState<'overall' | 'site-details'>('overall');
+
   const [systems, setSystems] = useState<SystemItem[]>(initialSystems);
   const [equipment, setEquipment] = useState<EquipmentItem[]>(initialEquipment);
   const [sensors, setSensors] = useState<SensorItem[]>(initialSensors);
@@ -93,7 +149,9 @@ function App() {
     
     setSites(prev => [...prev, newSite]);
     setSelectedSiteId(newSite.id);
-    navigateTo('assetLibrary');
+    // After site setup, show the 2D/3D site view with the new site selected.
+    setDashboardInitialView('overall');
+    navigateTo('dashboard');
   };
 
   if (currentView === 'login') {
@@ -114,7 +172,7 @@ function App() {
       <FloorPlanPage
         onBack={navigateBack}
         onLogout={handleLogout}
-        onPublish={() => navigateTo('dashboard')}
+        onPublish={() => { setDashboardInitialView('site-details'); navigateTo('dashboard'); }}
         systems={systems}
         setSystems={setSystems}
         equipment={equipment}
@@ -147,9 +205,14 @@ function App() {
       onAddSite={() => navigateTo('siteSetup')}
       onBack={navigateBack}
       onViewFloorPlan={() => navigateTo('floorPlan')}
+      onEnterDashboard={() => navigateTo('assetLibrary')}
+      initialView={dashboardInitialView}
       sitesList={sites}
       selectedSiteId={selectedSiteId}
       onSelectSite={setSelectedSiteId}
+      systems={systems}
+      equipment={equipment}
+      sensors={sensors}
     />
   );
 }

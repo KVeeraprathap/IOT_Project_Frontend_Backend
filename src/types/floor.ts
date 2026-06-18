@@ -39,6 +39,7 @@ export interface FloorPlan {
   sensors: SensorInfo[];
   walls: WallInfo[];
   rooms?: RoomSpace[];
+  file?: string | null;
 }
 
 export interface BuildingInfo {
@@ -47,4 +48,10 @@ export interface BuildingInfo {
   file: string | null;
   showFloorList?: boolean;
   floorPlans?: { [floorName: string]: FloorPlan };
+  alertFloors?: number[];
+  groundFloors?: number;
+  basementFloors?: number;
+  address?: string;
+  lat?: string;
+  lng?: string;
 }

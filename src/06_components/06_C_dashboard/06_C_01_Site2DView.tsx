@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { Play } from 'lucide-react';
 
 // The sites prop will provide dynamic points from the dashboard
 
@@ -43,7 +44,7 @@ function MapController({
 
   useEffect(() => {
     if (selectedSite && selectedSite.lat !== undefined && selectedSite.lng !== undefined) {
-      map.setView([selectedSite.lat, selectedSite.lng], 6, { animate: true });
+      map.setView([selectedSite.lat, selectedSite.lng], 20, { animate: true });
     }
   }, [selectedSite, map]);
 
@@ -63,10 +64,17 @@ export function Site2DView({
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   
-  const selectedSite = sites.find(s => s.id === selectedId);
+  const selectedSite = useMemo(() => {
+    return sites.find(s => s.id === selectedId);
+  }, [sites, selectedId]);
+
+  // Dynamic values for callout tooltip based on status
+  const riskScore = selectedSite ? (selectedSite.status === 'critical' ? '85%' : selectedSite.status === 'warning' ? '68%' : '24%') : '';
+  const alertsCount = selectedSite ? (selectedSite.status === 'critical' ? '7' : selectedSite.status === 'warning' ? '1' : '0') : '';
+  const prediction = selectedSite ? (selectedSite.status === 'critical' ? '14h 30m' : selectedSite.status === 'warning' ? '48h' : 'Optimal') : '';
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#0A1A2A]">
+    <div className="relative h-full w-full overflow-hidden bg-[#0A1A2A] rounded-2xl">
       <MapContainer 
         center={[-10, -60]} 
         zoom={4} 
@@ -76,9 +84,9 @@ export function Site2DView({
       >
         <MapController zoomCommand={zoomCommand} selectedSite={selectedSite} />
         
-        {/* Google Maps Roadmap Tiles */}
+        {/* Google Maps Hybrid Satellite Tiles (satellite imagery + labels/roads) */}
         <TileLayer
-          url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
+          url="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}"
           attribution="&copy; Google Maps"
         />
 
@@ -95,6 +103,39 @@ export function Site2DView({
           />
         ))}
       </MapContainer>
+
+      {/* Floating Callout Tooltip Bubble - displayed directly above the centered selected site marker */}
+      {selectedSite && (
+        <div className="absolute z-[1000] top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-[110%] pointer-events-auto bg-white/95 border border-slate-100 rounded-[20px] shadow-2xl p-4 w-[250px] transition-all duration-300 flex flex-col gap-2.5 select-none">
+          {/* Header Pill */}
+          <div className="bg-[#B91C1C] text-white px-3 py-1.5 rounded-[10px] font-black text-xs flex items-center justify-between gap-2 shadow-sm">
+            <span className="truncate">{selectedSite.name}</span>
+            <div className="flex items-center gap-0.5 opacity-90 shrink-0">
+              <span className="w-1.5 h-1.5 bg-white rounded-full animate-ping" />
+              <Play className="w-3.5 h-3.5 fill-white text-white ml-1 animate-pulse" />
+            </div>
+          </div>
+
+          {/* Metrics */}
+          <div className="space-y-1.5 text-[11px] font-sans text-slate-500">
+            <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+              <span className="font-bold text-slate-400">Risk Intensity</span>
+              <span className="font-extrabold text-[#EF4444] text-xs">{riskScore}</span>
+            </div>
+            <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+              <span className="font-bold text-slate-400">Active Alerts</span>
+              <span className="font-extrabold text-[#EF4444] text-xs">{alertsCount}</span>
+            </div>
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="font-bold text-slate-400">Downtime Prediction</span>
+              <span className="font-extrabold text-[#EF4444] text-xs">{prediction}</span>
+            </div>
+          </div>
+
+          {/* Point indicator tail at the bottom of the speech bubble */}
+          <div className="absolute bottom-[-8px] left-1/2 transform -translate-x-1/2 w-4 h-4 bg-white/95 border-r border-b border-slate-100 rotate-45 shadow-[3px_3px_5px_rgba(0,0,0,0.06)]" />
+        </div>
+      )}
 
       {/* Vignette */}
       <div

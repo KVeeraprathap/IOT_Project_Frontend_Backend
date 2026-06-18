@@ -15,13 +15,16 @@ import {
   Maximize2,
   Clock,
   ChevronLeft,
-  Sparkles
+  Sparkles,
+  ArrowUpRight
 } from 'lucide-react';
-import { Site3DView } from '../../06_components/06_C_dashboard/06_C_06_Site3DView';
+import { Site3DView } from '../../06_components/06_C_dashboard/06_C_11_SiteDigitalTwin3D';
 import { Site2DView } from '../../06_components/06_C_dashboard/06_C_01_Site2DView';
 import { RecommendedCards } from '../../06_components/06_C_dashboard/06_C_02_RecommendedCards';
 import { EnergyMix } from '../../06_components/06_C_dashboard/06_C_03_EnergyMix';
+import { SiteDetailsDashboard } from '../../06_components/06_C_dashboard/06_C_07_SiteDetailsDashboard';
 import { BuildingInfo } from '../../types/floor';
+import { SystemItem, EquipmentItem, SensorItem } from '../../types/asset';
 
 export interface SiteItem {
   id: string;
@@ -40,25 +43,48 @@ interface DashboardPageProps {
   onAddSite: () => void;
   onBack?: () => void;
   onViewFloorPlan?: () => void;
+  onEnterDashboard?: () => void;
+  initialView?: 'overall' | 'site-details';
   sitesList?: SiteItem[];
   selectedSiteId?: string;
   onSelectSite?: (siteId: string) => void;
+  systems?: SystemItem[];
+  equipment?: EquipmentItem[];
+  sensors?: SensorItem[];
 }
 
-export function DashboardPage({ 
-  onLogout, 
-  onAddSite, 
-  onBack, 
-  onViewFloorPlan, 
+export function DashboardPage({
+  onLogout,
+  onAddSite,
+  onBack,
+  onViewFloorPlan,
+  onEnterDashboard,
+  initialView,
   sitesList: propSitesList,
   selectedSiteId: propSelectedSiteId,
-  onSelectSite: propOnSelectSite
+  onSelectSite: propOnSelectSite,
+  systems,
+  equipment,
+  sensors
 }: DashboardPageProps) {
-  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('2d');
   const [localSelectedSiteId, setLocalSelectedSiteId] = useState('site1');
+  const [dashboardView, setDashboardView] = useState<'overall' | 'site-details'>(initialView ?? 'overall');
+
+  // "Enter Dashboard" continues to Asset Library during onboarding (when provided),
+  // otherwise opens the inline site-details widgets.
+  const handleEnterDashboard = () => {
+    if (onEnterDashboard) onEnterDashboard();
+    else setDashboardView('site-details');
+  };
   
   const selectedSiteId = propSelectedSiteId !== undefined ? propSelectedSiteId : localSelectedSiteId;
   const setSelectedSiteId = propOnSelectSite !== undefined ? propOnSelectSite : setLocalSelectedSiteId;
+
+  const handleSelectSite = (id: string) => {
+    setSelectedSiteId(id);
+    setViewMode('3d');
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'sites' | 'alerts' | 'reports'>('sites');
@@ -185,15 +211,25 @@ export function DashboardPage({
           </div>
         </div>
       </header>
-
       <div className="flex-1 flex overflow-hidden">
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.25 }}
-          className="flex-1 overflow-y-auto"
-        >
-          <div className="p-4 space-y-4">
+        {dashboardView === 'site-details' ? (
+          <div className="flex-1 overflow-hidden">
+            <SiteDetailsDashboard
+              site={sitesList.find(s => s.id === selectedSiteId) || sitesList[0]}
+              systems={systems || []}
+              equipment={equipment || []}
+              sensors={sensors || []}
+              onBackToMap={() => setDashboardView('overall')}
+            />
+          </div>
+        ) : (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.25 }}
+            className="flex-1 overflow-y-auto"
+          >
+            <div className="p-4 space-y-4">
             <div className="relative w-full rounded-2xl overflow-hidden border border-slate-200 shadow-lg" style={{ height: 'clamp(400px, 56vh, 560px)' }}>
 
               <AnimatePresence mode="wait">
@@ -210,7 +246,7 @@ export function DashboardPage({
                       zoomCommand={zoomCommand} 
                       sites={sitesList} 
                       selectedId={selectedSiteId}
-                      onSelect={setSelectedSiteId}
+                      onSelect={handleSelectSite}
                     />
                   </motion.div>
                 ) : (
@@ -226,22 +262,51 @@ export function DashboardPage({
                       zoomCommand={zoomCommand} 
                       sites={sitesList} 
                       selectedId={selectedSiteId}
-                      onSelect={setSelectedSiteId}
+                      onSelect={handleSelectSite}
                     />
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000]">
-                <div className="flex items-center gap-2 bg-white/90 backdrop-blur-md border border-slate-200 rounded-xl px-4 py-2 shadow-md">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="text-xs font-extrabold text-slate-800">Overall Sites</span>
-                  <span className="text-[9px] text-slate-400 font-bold">{sitesList.length} active locations (CSIPL), 2 Alerts</span>
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] whitespace-nowrap">
+                <div className="flex items-center gap-3 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl px-4 py-2 shadow-lg">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2.5 w-2.5 rounded-full ${selectedSiteId ? 'bg-blue-500' : 'bg-emerald-500'} animate-pulse`} />
+                    <span className="text-xs font-black text-slate-800">
+                      {selectedSiteId 
+                        ? `Site: ${sitesList.find(s => s.id === selectedSiteId)?.name || 'Selected'}` 
+                        : 'Overall Sites'}
+                    </span>
+                  </div>
+                  {selectedSiteId && (
+                    <>
+                      <span className="h-4.5 w-px bg-slate-200" />
+                      <button
+                        onClick={handleEnterDashboard}
+                        className="h-7 px-3 bg-blue-600 hover:bg-blue-700 text-white font-black text-[10px] rounded-lg transition active:scale-95 flex items-center gap-1 shadow-md shadow-blue-500/20 uppercase"
+                      >
+                        <span>Enter Dashboard</span>
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
               <div className="absolute top-3 left-3 z-[1000]">
-                <button onClick={onBack || onLogout} className="h-8 px-3 rounded-lg bg-white/90 backdrop-blur-md border border-slate-200 shadow-sm flex items-center gap-1.5 text-slate-500 hover:bg-white hover:text-slate-800 transition" aria-label="Back">
+                <button 
+                  onClick={() => {
+                    if (viewMode === '3d') {
+                      setViewMode('2d');
+                      setSelectedSiteId('');
+                    } else {
+                      if (onBack) onBack();
+                      else onLogout();
+                    }
+                  }} 
+                  className="h-8 px-3 rounded-lg bg-white/90 backdrop-blur-md border border-slate-200 shadow-sm flex items-center gap-1.5 text-slate-500 hover:bg-white hover:text-slate-800 transition" 
+                  aria-label="Back"
+                >
                   <ChevronLeft className="h-4 w-4" />
                   <span className="text-xs font-bold">Back</span>
                 </button>
@@ -290,19 +355,30 @@ export function DashboardPage({
                       {filteredSites.map((site) => {
                         const active = selectedSiteId === site.id;
                         return (
-                          <button
+                          <div
                             key={site.id}
-                            onClick={() => setSelectedSiteId(site.id)}
-                            className={`w-full text-left rounded-lg px-2.5 py-1.5 flex items-center gap-2 transition text-[10px] ${
-                              active
-                                ? 'bg-blue-50 text-blue-700 font-extrabold'
-                                : 'text-slate-600 hover:bg-slate-50 font-semibold'
+                            className={`w-full rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-1.5 transition text-[10px] ${
+                              active ? 'bg-blue-50/80 border border-blue-100' : 'hover:bg-slate-50'
                             }`}
                           >
-                            <ChevronDown className="h-2.5 w-2.5 text-slate-300 shrink-0" />
-                            <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getStatusColor(site.status)}`} />
-                            <span className="truncate">{site.name}</span>
-                          </button>
+                            <button
+                              onClick={() => handleSelectSite(site.id)}
+                              className={`flex-1 text-left flex items-center gap-2 transition font-semibold truncate ${
+                                active ? 'text-blue-700 font-extrabold' : 'text-slate-600'
+                              }`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getStatusColor(site.status)}`} />
+                              <span className="truncate">{site.name}</span>
+                            </button>
+                            {active && (
+                              <button
+                                onClick={handleEnterDashboard}
+                                className="h-5 px-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-[8px] font-black uppercase transition shrink-0"
+                              >
+                                Dashboard
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
@@ -376,8 +452,9 @@ export function DashboardPage({
                 <EnergyMix />
               </div>
             </div>
-          </div>
-        </motion.div>
+            </div>
+          </motion.div>
+        )}
       </div>
     </div>
   );
